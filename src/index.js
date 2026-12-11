@@ -1,6 +1,7 @@
 // Avvio del bot. Due compiti nello stesso programma:
 //  1. ogni POLL_MINUTES controlla le guerre dei clan collegati e manda gli avvisi di inizio e fine (fase 2)
-//  2. resta in ascolto dei comandi /clan /guerra /donazioni /player (fase 3)
+//  2. resta in ascolto dei comandi (fase 3) e dei collegamenti account (fase 4)
+//  3. ogni LINK_MINUTES controlla chi è ancora nel clan, per far scadere le autorizzazioni (fase 4)
 //   npm start            funzionamento normale (serve COC_API_KEY; senza TELEGRAM_BOT_TOKEN i messaggi si vedono solo a schermo)
 //   npm start -- --prova usa dati finti, senza chiamare Supercell
 const path = require('node:path');
@@ -11,6 +12,8 @@ const { fakeCoc } = require('./prova');
 const { makeTelegram } = require('./telegram');
 const { runOnce } = require('./war');
 const { handle } = require('./commands');
+const { refreshLinks } = require('./roles');
+const { execute } = require('./effects');
 
 const prova = process.argv.includes('--prova');
 const db = dbm.open(path.join(cfg.dataDir, 'bot.db'));
@@ -39,10 +42,20 @@ async function tick() {
 tick();
 const timer = setInterval(tick, cfg.pollMinutes * 60000);
 
+/* --- 3. controllo di chi è ancora nel clan --- */
+async function checkLinks() {
+  try {
+    const r = await refreshLinks({ db, coc });
+    if (r.left) console.log('[bot] collegamenti: ' + r.left + ' giocatore/i non più nel clan (autorizzazioni valide ancora ' + cfg.graceDays + ' giorni)');
+  } catch (e) { console.error('[bot] controllo membri fallito: ' + e.message); }
+}
+checkLinks();
+const linkTimer = setInterval(checkLinks, cfg.linkMinutes * 60000);
+
 /* --- 2. comandi --- */
 async function listen() {
   if (!tg.live) return;
-  const ctx = { db, coc, botUsername: '', cache: new Map(), cooldown: new Map() };
+  const ctx = { db, coc, botUsername: '', cache: new Map(), cooldown: new Map(), fails: new Map() };
   for (;;) {
     try { ctx.botUsername = (await tg.getMe()).username || ''; await tg.deleteWebhook(); break; }
     catch (e) { console.error('[bot] avvio ascolto fallito: ' + e.message); if (stopping) return; await sleep(10000); }
@@ -56,7 +69,7 @@ async function listen() {
         offset = u.update_id + 1;
         db.kvSet('update_offset', offset); // salvato subito: dopo un riavvio non si risponde due volte
         const r = await handle(u, Object.assign(ctx, { now: Date.now() }));
-        if (r) { try { await tg.sendMessage(r.chatId, r.text, { replyTo: r.replyTo }); } catch (e) { console.error('[bot] risposta non inviata: ' + e.message); } }
+        await execute(tg, r);
       }
     } catch (e) {
       console.error('[bot] ascolto: ' + e.message);
@@ -67,6 +80,6 @@ async function listen() {
 listen();
 
 // Chiusura pulita (il server manda SIGTERM prima del backup)
-function stop() { stopping = true; clearInterval(timer); try { db.close(); } catch { /* già chiuso */ } process.exit(0); }
+function stop() { stopping = true; clearInterval(timer); clearInterval(linkTimer); try { db.close(); } catch { /* già chiuso */ } process.exit(0); }
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);

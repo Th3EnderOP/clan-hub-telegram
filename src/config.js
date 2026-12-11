@@ -29,7 +29,13 @@ const cfg = {
   timeZone: env.TZ_BOT || 'Europe/Rome',
   // Una guerra già finita (o iniziata) da più di tante ore non genera messaggi: evita avvisi vecchi al primo avvio
   maxAgeHours: num(env.MAX_AGE_HOURS, 6),
-  dataDir: path.resolve(root, env.DATA_DIR || './data')
+  dataDir: path.resolve(root, env.DATA_DIR || './data'),
+  // Amministratori del bot: identificativi numerici di Telegram, separati da virgola (non i nomi)
+  adminIds: (env.ADMIN_TELEGRAM_IDS || '').split(',').map((x) => x.trim()).filter(Boolean),
+  // Dopo l'uscita dal clan le autorizzazioni di quel clan durano ancora tanti giorni
+  graceDays: num(env.GRACE_DAYS, 3),
+  // Ogni quanti minuti controllare chi è ancora nel clan
+  linkMinutes: num(env.LINK_MINUTES, 30)
 };
 
 // Tag nel formato del gioco: maiuscolo, "O" al posto dello zero, con il cancelletto

@@ -5,9 +5,11 @@ class ApiError extends Error {
   constructor(status, msg) { super(msg); this.status = status; }
 }
 
-async function call(pathname) {
+async function call(pathname, opts = {}) {
   const res = await fetch(cfg.cocApiBase + pathname, {
-    headers: { Authorization: 'Bearer ' + cfg.cocApiKey, Accept: 'application/json' }
+    method: opts.method || 'GET',
+    headers: { Authorization: 'Bearer ' + cfg.cocApiKey, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: opts.body ? JSON.stringify(opts.body) : undefined
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
@@ -34,10 +36,24 @@ async function getPlayer(playerTag) {
   catch (e) { if (e.status === 404) return null; throw e; }
 }
 
+// Verifica che il giocatore possieda l'account, tramite il token API del gioco.
+// Il token viene solo inoltrato a Supercell: non si salva e non compare mai nei messaggi di errore.
+async function verifyToken(playerTag, token) {
+  try {
+    const r = await call('/players/' + encodeURIComponent(playerTag) + '/verifytoken', { method: 'POST', body: { token } });
+    return r.status === 'ok';
+  } catch (e) {
+    if (e.status === 404) return false;
+    const err = new Error('API Supercell ' + e.status + ' nella verifica del token'); // senza il testo originale della risposta
+    err.status = e.status;
+    throw err;
+  }
+}
+
 // Formato data dell'API: 20261211T101500.000Z → millisecondi
 function parseTime(t) {
   const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/.exec(t || '');
   return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
 }
 
-module.exports = { getCurrentWar, getClan, getPlayer, parseTime, ApiError };
+module.exports = { getCurrentWar, getClan, getPlayer, verifyToken, parseTime, ApiError };
