@@ -1,0 +1,15 @@
+{
+  "name": "clan-hub-telegram",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bot Telegram per Clan Hub: avvisi di inizio e fine guerra (fase 2)",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node --no-warnings src/index.js",
+    "admin": "node --no-warnings src/admin.js",
+    "test": "node --no-warnings --test test/"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}
