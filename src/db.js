@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS outbox (
   sent_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS outbox_pending ON outbox (sent_at, created_at);
+-- Piccoli valori del bot (per ora: l'ultimo messaggio di Telegram già letto, per non rispondere due volte dopo un riavvio)
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
 `;
 
 // file = percorso del database, oppure ':memory:' per i test
@@ -41,7 +43,9 @@ function open(file) {
     enqueue: db.prepare('INSERT OR IGNORE INTO outbox (key, chat_id, text, created_at) VALUES (?, ?, ?, ?)'),
     pending: db.prepare('SELECT * FROM outbox WHERE sent_at IS NULL ORDER BY created_at, key'),
     sent: db.prepare('UPDATE outbox SET sent_at = ? WHERE key = ?'),
-    all: db.prepare('SELECT * FROM outbox ORDER BY created_at, key')
+    all: db.prepare('SELECT * FROM outbox ORDER BY created_at, key'),
+    kvGet: db.prepare('SELECT value FROM kv WHERE key = ?'),
+    kvSet: db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
   };
 
   return {
@@ -56,6 +60,8 @@ function open(file) {
     pending: () => q.pending.all(),
     markSent: (key, now = Date.now()) => { q.sent.run(now, key); },
     outbox: () => q.all.all(),
+    kvGet: (k) => { const r = q.kvGet.get(k); return r ? r.value : null; },
+    kvSet: (k, v) => { q.kvSet.run(k, String(v)); },
     close: () => db.close()
   };
 }

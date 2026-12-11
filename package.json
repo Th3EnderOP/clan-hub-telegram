@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node --no-warnings src/index.js",
     "admin": "node --no-warnings src/admin.js",
+    "simula": "node --no-warnings src/simula.js",
     "test": "node --no-warnings --test test/"
   },
   "engines": {

@@ -1,31 +1,31 @@
-// Avvio del bot: ogni POLL_MINUTES controlla le guerre dei clan collegati e manda gli avvisi.
+// Avvio del bot. Due compiti nello stesso programma:
+//  1. ogni POLL_MINUTES controlla le guerre dei clan collegati e manda gli avvisi di inizio e fine (fase 2)
+//  2. resta in ascolto dei comandi /clan /guerra /donazioni /player (fase 3)
 //   npm start            funzionamento normale (serve COC_API_KEY; senza TELEGRAM_BOT_TOKEN i messaggi si vedono solo a schermo)
-//   npm start -- --prova usa una guerra finta appena iniziata, senza chiamare Supercell
+//   npm start -- --prova usa dati finti, senza chiamare Supercell
 const path = require('node:path');
 const { cfg } = require('./config');
 const dbm = require('./db');
 const realCoc = require('./coc');
+const { fakeCoc } = require('./prova');
 const { makeTelegram } = require('./telegram');
 const { runOnce } = require('./war');
+const { handle } = require('./commands');
 
 const prova = process.argv.includes('--prova');
 const db = dbm.open(path.join(cfg.dataDir, 'bot.db'));
 const tg = makeTelegram();
+const coc = prova ? fakeCoc : realCoc;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const stamp = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '.000Z');
-const coc = prova
-  ? { getCurrentWar: async (tag) => ({
-      state: 'inWar', teamSize: 15, preparationStartTime: stamp(new Date(Date.now() - 25 * 3600000)),
-      startTime: stamp(new Date(Date.now() - 60000)), endTime: stamp(new Date(Date.now() + 23 * 3600000)),
-      clan: { tag, name: 'Clan di prova', stars: 0, destructionPercentage: 0 },
-      opponent: { tag: '#PROVA', name: 'Avversari di prova', stars: 0, destructionPercentage: 0 } }) }
-  : realCoc;
-
-if (!prova && !cfg.cocApiKey) { console.error('[bot] manca COC_API_KEY: non posso leggere le guerre. Usa --prova per una prova senza chiave.'); process.exit(1); }
-if (!tg.live) console.log('[bot] nessun TELEGRAM_BOT_TOKEN: modalità prova, i messaggi vengono solo scritti qui.');
+if (!prova && !cfg.cocApiKey) { console.error('[bot] manca COC_API_KEY: non posso leggere i dati di gioco. Usa --prova per una prova senza chiave.'); process.exit(1); }
+if (!tg.live) console.log('[bot] nessun TELEGRAM_BOT_TOKEN: modalità prova, i messaggi vengono solo scritti qui e i comandi non si ricevono.');
 if (prova && !db.groups().length) { db.setGroup('prova', '#CLANPROVA'); console.log('[bot] creato un gruppo finto "prova" per la prova.'); }
 if (!db.groups().length) console.log('[bot] nessun gruppo collegato. Collegane uno con: npm run admin -- collega <chat_id> <#TAGCLAN>');
 
+let stopping = false;
+
+/* --- 1. avvisi di guerra --- */
 let running = false;
 async function tick() {
   if (running) return;
@@ -36,11 +36,37 @@ async function tick() {
   } catch (e) { console.error('[bot] errore nel giro: ' + e.message); }
   finally { running = false; }
 }
-
 tick();
 const timer = setInterval(tick, cfg.pollMinutes * 60000);
 
+/* --- 2. comandi --- */
+async function listen() {
+  if (!tg.live) return;
+  const ctx = { db, coc, botUsername: '', cache: new Map(), cooldown: new Map() };
+  for (;;) {
+    try { ctx.botUsername = (await tg.getMe()).username || ''; await tg.deleteWebhook(); break; }
+    catch (e) { console.error('[bot] avvio ascolto fallito: ' + e.message); if (stopping) return; await sleep(10000); }
+  }
+  console.log('[bot] in ascolto come @' + ctx.botUsername);
+  let offset = Number(db.kvGet('update_offset')) || 0;
+  while (!stopping) {
+    try {
+      const updates = await tg.getUpdates(offset);
+      for (const u of updates) {
+        offset = u.update_id + 1;
+        db.kvSet('update_offset', offset); // salvato subito: dopo un riavvio non si risponde due volte
+        const r = await handle(u, Object.assign(ctx, { now: Date.now() }));
+        if (r) { try { await tg.sendMessage(r.chatId, r.text, { replyTo: r.replyTo }); } catch (e) { console.error('[bot] risposta non inviata: ' + e.message); } }
+      }
+    } catch (e) {
+      console.error('[bot] ascolto: ' + e.message);
+      await sleep(e.status === 429 && e.retryAfter ? e.retryAfter * 1000 : 5000);
+    }
+  }
+}
+listen();
+
 // Chiusura pulita (il server manda SIGTERM prima del backup)
-function stop() { clearInterval(timer); try { db.close(); } catch { /* già chiuso */ } process.exit(0); }
+function stop() { stopping = true; clearInterval(timer); try { db.close(); } catch { /* già chiuso */ } process.exit(0); }
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
